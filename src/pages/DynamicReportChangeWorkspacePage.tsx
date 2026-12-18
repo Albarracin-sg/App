@@ -61,7 +61,8 @@ import type {OnyxEntry} from 'react-native-onyx';
 
 import {isTrackIntentUserSelector} from '@selectors/Onboarding';
 import {doesPersonalDetailExist, loginSelector} from '@selectors/PersonalDetails';
-import React, {useState} from 'react';
+import {openDraftWorkspaceRequest} from '@userActions/Policy/Policy';
+import React, {useEffect, useState} from 'react';
 import {View} from 'react-native';
 import Onyx from 'react-native-onyx';
 
@@ -123,6 +124,23 @@ function DynamicReportChangeWorkspacePage({report}: DynamicReportChangeWorkspace
 
     const [draftPolicyID, setDraftPolicyID] = useState<string>();
     const currentSelection = draftPolicyID ?? report.policyID;
+    const destination = currentSelection ? policies?.[`${ONYXKEYS.COLLECTION.POLICY}${currentSelection}`] : undefined;
+    const needsRates = !!currentSelection && currentSelection !== report.policyID && hasDistanceRequest && !isOffline && !!destination &&
+        !isPolicyAdmin(destination, session?.email) && !destination.isFromFullPolicy && !destination.customUnits;
+    const [expiredSelection, setExpiredSelection] = useState<string>();
+
+    // The read returns void. Release Save on a fresh Onyx render, with a bounded fallback for failed reads.
+    useEffect(() => {
+        if (!needsRates || !currentSelection) {
+            return;
+        }
+        setExpiredSelection(undefined);
+        openDraftWorkspaceRequest(currentSelection);
+        const timeout = setTimeout(() => setExpiredSelection(currentSelection), 8000);
+        return () => clearTimeout(timeout);
+    }, [currentSelection, needsRates]);
+
+    const waitingForRates = needsRates && expiredSelection !== currentSelection;
     // Freeze the workspace selected when the page opened so it stays pinned to the top for the whole open/focus cycle, even as the live selection changes.
     const initialSelection = useInitialSelection(currentSelection, {resetOnFocus: true});
 
@@ -287,8 +305,9 @@ function DynamicReportChangeWorkspacePage({report}: DynamicReportChangeWorkspace
     const confirmButtonOptions = {
         showButton: true,
         text: translate('common.save'),
-        onConfirm: () => selectPolicy(currentSelection),
-        isDisabled: !currentSelection || currentSelection === report.policyID,
+        onConfirm: () => (waitingForRates ? undefined : selectPolicy(currentSelection)),
+        isLoading: waitingForRates,
+        isDisabled: waitingForRates || !currentSelection || currentSelection === report.policyID,
     };
 
     if (!isMoneyRequestReport(report) || isMoneyRequestReportPendingDeletion(report)) {
